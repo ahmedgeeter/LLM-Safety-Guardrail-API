@@ -44,14 +44,14 @@ This microservice acts as an ultra-fast **API Gateway Guardrail** that inspects 
 git clone https://github.com/ahmedgeeter/LLM-Safety-Guardrail-API.git
 cd LLM-Safety-Guardrail-API
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8080
+uvicorn main:app --reload --port 8000
 ```
 
 ### 2. Run with Docker
 
 ```bash
 docker build -t llm-guardrail .
-docker run -p 8080:8080 llm-guardrail
+docker run -p 8000:8000 llm-guardrail
 ```
 
 ---
@@ -100,5 +100,6 @@ docker run -p 8080:8080 llm-guardrail
 ## 🧪 Running Tests
 
 ```bash
-pytest tests/
+pip install -r requirements-dev.txt
+pytest
 ```

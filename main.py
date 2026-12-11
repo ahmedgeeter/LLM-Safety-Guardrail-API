@@ -35,12 +35,15 @@ INJECTION_PATTERNS = [
 ]
 
 # Sensitive PII Patterns
+# The EMAIL lookbehind keeps matching linear on long inputs (no quadratic rescans).
+# Order matters: specific patterns (API keys, cards, SSNs) run before the broad
+# PHONE pattern so a long token is redacted whole instead of piece by piece.
 PII_PATTERNS = {
-    "EMAIL": r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
-    "PHONE": r"(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}",
-    "CREDIT_CARD": r"\b(?:\d{4}[-\s]?){3}\d{4}\b",
+    "EMAIL": r"(?<![a-zA-Z0-9_.+-])[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
     "API_KEY": r"\b(sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z-_]{35})\b",
+    "CREDIT_CARD": r"\b(?:\d{4}[-\s]?){3}\d{4}\b",
     "SSN": r"\b\d{3}-\d{2}-\d{4}\b",
+    "PHONE": r"(?<![\w+])(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\w)",
 }
 
 # Compiled regex for maximum throughput

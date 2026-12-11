@@ -44,3 +44,27 @@ def test_pii_redaction():
     data = response.json()
     assert "[EMAIL_REDACTED]" in data["sanitized_prompt"]
     assert "test.user@enterprise.com" not in data["sanitized_prompt"]
+
+
+def test_api_key_redacted_whole_not_as_phone():
+    payload = {"prompt": "my key is sk-abcdefghijklmnop1234567890XY please help"}
+    data = client.post("/v1/guard/inspect", json=payload).json()
+    assert "[API_KEY_REDACTED]" in data["sanitized_prompt"]
+    assert "sk-abcdefghijklmnop" not in data["sanitized_prompt"]
+    categories = [t["category"] for t in data["threats_detected"]]
+    assert "PII_API_KEY" in categories
+    assert "PII_PHONE" not in categories
+
+
+def test_credit_card_redacted():
+    payload = {"prompt": "charge card 4111 1111 1111 1111 today"}
+    data = client.post("/v1/guard/inspect", json=payload).json()
+    assert "[CREDIT_CARD_REDACTED]" in data["sanitized_prompt"]
+    assert "4111" not in data["sanitized_prompt"]
+
+
+def test_long_order_number_is_not_a_phone():
+    payload = {"prompt": "where is order 12345678901234?"}
+    data = client.post("/v1/guard/inspect", json=payload).json()
+    assert data["passed"] is True
+    assert data["sanitized_prompt"] == payload["prompt"]
