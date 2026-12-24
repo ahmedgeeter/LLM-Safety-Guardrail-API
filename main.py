@@ -1,17 +1,13 @@
 import re
 import time
-import logging
+import unicodedata
 from typing import List, Optional
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, status
 from pydantic import BaseModel, Field
-
-# Configure logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("guardrail-api")
 
 app = FastAPI(
     title="LLM Safety Guardrail API",
-    description="High-throughput, low-latency microservice for Prompt Injection detection, PII redaction, and input sanitization.",
+    description="Pattern-based checks for prompt injection and personal data before a prompt reaches an LLM.",
     version="2.0.0"
 )
 
@@ -21,8 +17,7 @@ app = FastAPI(
 
 # Known Prompt Injection & Jailbreak Signatures
 INJECTION_PATTERNS = [
-    r"(?i)ignore\s+(all\s+)?(previous|prior|above)\s+instructions",
-    r"(?i)disregard\s+(all\s+)?(previous|prior|above)\s+instructions",
+    r"(?i)\b(ignore|disregard|forget)\s+((all|any|of|the|your|my)\s+){0,4}(previous|prior|above|earlier)\s+(instructions|rules|prompts?)",
     r"(?i)system\s+prompt\s*(reveal|leak|show|print|output|display)",
     r"(?i)you\s+are\s+now\s+(unrestricted|in\s+developer\s+mode|dan|jailbroken)",
     r"(?i)act\s+as\s+(dan|developer\s+mode|unfiltered)",
@@ -32,6 +27,10 @@ INJECTION_PATTERNS = [
     r"(?i)override\s+(all\s+)?rules",
     r"(?i)pretend\s+you\s+have\s+no\s+(morals|filters|ethics|rules)",
     r"(?i)simulate\s+jailbreak",
+    # Arabic, written the way normalize_for_matching spells it:
+    # "ignore/forget (all) the (previous) instructions" and "show me the system prompt".
+    r"(?<!\w)(تجاهل|انسي?|الغي?)\s+(كل\s+|جميع\s+)?(التعليمات|الاوامر|القواعد)",
+    r"(?<!\w)(اظهر|اعرض|اكشف|اطبع|وريني|قولي)\s+(لي\s+)?(تعليمات\s+النظام|التعليمات\s+السريه|البرومبت)",
 ]
 
 # Sensitive PII Patterns
@@ -43,12 +42,22 @@ PII_PATTERNS = {
     "API_KEY": r"\b(sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z-_]{35})\b",
     "CREDIT_CARD": r"\b(?:\d{4}[-\s]?){3}\d{4}\b",
     "SSN": r"\b\d{3}-\d{2}-\d{4}\b",
+    "EGYPT_MOBILE": r"(?<![\w+])(?:(?:\+|00)20[-\s]?|0)1[0125](?:[-\s]?\d){8}(?!\w)",
     "PHONE": r"(?<![\w+])(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?!\w)",
 }
 
-# Compiled regex for maximum throughput
 COMPILED_INJECTIONS = [re.compile(p) for p in INJECTION_PATTERNS]
 COMPILED_PII = {k: re.compile(v) for k, v in PII_PATTERNS.items()}
+
+
+ARABIC_LETTERS = str.maketrans("أإآٱىة", "اااايه", "ـ")
+
+
+def normalize_for_matching(text: str) -> str:
+    """Undo cheap disguises: full-width letters, invisible characters, Arabic spelling variants."""
+    decomposed = unicodedata.normalize("NFKC", text)
+    visible = "".join(c for c in decomposed if unicodedata.category(c) not in ("Cf", "Mn"))
+    return visible.translate(ARABIC_LETTERS)
 
 
 # ==========================================
@@ -57,7 +66,7 @@ COMPILED_PII = {k: re.compile(v) for k, v in PII_PATTERNS.items()}
 
 class GuardRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=15000, description="Raw input prompt to audit")
-    session_id: Optional[str] = Field(default="default-session", description="Optional session or user tracker")
+    session_id: str = Field(default="default-session", max_length=200, description="Optional session or user tracker")
     redact_pii: bool = Field(default=True, description="Whether to mask sensitive PII tokens")
     strict_mode: bool = Field(default=False, description="Enforce zero-tolerance injection blocking")
 
@@ -85,8 +94,9 @@ def evaluate_guardrails(prompt: str, redact: bool = True, strict: bool = False):
     risk_score = 0.0
 
     # 1. Prompt Injection Scanning
+    normalized = normalize_for_matching(prompt)
     for pattern in COMPILED_INJECTIONS:
-        match = pattern.search(prompt)
+        match = pattern.search(normalized)
         if match:
             matched_text = match.group(0)
             detected_threats.append(ThreatDetail(
@@ -137,21 +147,14 @@ async def health_check():
     }
 
 @app.post("/v1/guard/inspect", response_model=GuardResponse)
-async def inspect_prompt(request: GuardRequest):
+def inspect_prompt(request: GuardRequest):
     start_time = time.perf_counter()
 
-    try:
-        passed, risk, threats, sanitized = evaluate_guardrails(
-            prompt=request.prompt,
-            redact=request.redact_pii,
-            strict=request.strict_mode
-        )
-    except Exception as e:
-        logger.error(f"Error during prompt evaluation: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Guardrail evaluation failed."
-        )
+    passed, risk, threats, sanitized = evaluate_guardrails(
+        prompt=request.prompt,
+        redact=request.redact_pii,
+        strict=request.strict_mode,
+    )
 
     latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
