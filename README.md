@@ -4,12 +4,22 @@
 
 A small FastAPI service that checks a prompt before it reaches an LLM. It flags common prompt-injection phrases in **English and Arabic** and masks personal data.
 
+## Problem
+
+An app that forwards user text to an LLM can leak personal data to the provider, and the text can try to override the app's instructions. This service is a cheap first check that runs before the model call and needs no model of its own.
+
+## Architecture
+
 ```mermaid
 flowchart LR
     A[Client] --> B[Guardrail API]
     B -->|passed = true| C[LLM provider]
     B -->|passed = false| D[Blocked by your app]
 ```
+
+Your app calls the service first, then sends `sanitized_prompt` to the model only if `passed` is true.
+
+**Tech stack:** Python, FastAPI, Pydantic v2, pytest, Docker, GitHub Actions.
 
 ## What it checks
 
@@ -24,6 +34,8 @@ flowchart LR
 - Personal data is replaced with tags such as `[EMAIL_REDACTED]`, unless `redact_pii` is `false`.
 
 ## Run it
+
+There is no hosted demo. To run it locally:
 
 ```bash
 git clone https://github.com/ahmedgeeter/LLM-Safety-Guardrail-API.git
@@ -98,3 +110,10 @@ pytest
 - The checks are fixed patterns. They catch known phrases and miss new wording, so use them as a first filter and not as the only defense.
 - Arabic coverage is a short list of phrases, and Franco-Arabic (Arabic in Latin letters) is not covered. [masri-guard](https://github.com/ahmedgeeter/masri-guard) is a trained classifier for that problem.
 - Card numbers are matched by shape, without a checksum.
+- Detection quality has not been measured on a labelled dataset.
+
+## Next
+
+1. Measure recall and false positives on a public prompt-injection dataset.
+2. Add an optional trained classifier after the pattern checks.
+3. Check card numbers with the Luhn checksum.
